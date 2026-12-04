@@ -52,6 +52,8 @@ run_store_checks(Path(temp.name),client,owner)
 from production_checks import run_production_checks, run_standard_label_checks
 run_production_checks(Path(temp.name),client,owner)
 run_standard_label_checks(client,owner)
+from label_confirmation_checks import run_label_confirmation_checks
+run_label_confirmation_checks(client,owner)
 from roast_pooling_checks import run_order_roast_edit_checks, run_roast_pooling_checks
 run_roast_pooling_checks(client,owner)
 run_order_roast_edit_checks(client,owner)
