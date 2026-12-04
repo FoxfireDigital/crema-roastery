@@ -11,11 +11,12 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib import messages
 from django.core import signing
 from django.db import transaction
+from django.db.models import Q
 from django.views.decorators.http import require_POST
 from django.utils import timezone
 from django.http import FileResponse,Http404,HttpResponse
 from django.shortcuts import get_object_or_404,render,redirect
-from .models import Coffee,RoastPlan,IncomingOrderLine,LabelPrintRun,LabelQueueLock,LabelArtwork,ArtworkCoffeeDecision,PlanEvent
+from .models import Coffee,RoastPlan,IncomingOrderLine,LabelPrintRun,LabelQueueLock,LabelArtwork,ArtworkCoffeeDecision,PlanEvent,PackingProgress
 from .packing import packing_token
 from .artwork_rules import NEUTRAL_ROAST,neutral_allowed,validate_masks
 from .artwork_grind import DOT_RADIUS, grind_box, grind_boxes, valid_boxes
@@ -216,8 +217,23 @@ def make_pdf(rows,data,alignment=False):
     result=io.BytesIO();c=canvas.Canvas(result,pagesize=(612,792),pageCompression=1)
     c.setTitle('Coffee labels - Letter - print at actual size');c.setAuthor('Crema')
     boxes=placements(data)
-    def black_page():
-        c.setFillColorRGB(0,0,0);c.rect(0,0,612,792,stroke=0,fill=1)
+    labels=[row for row in rows for _ in range(row['bags'])]
+    def white_label(row):return Decimal(str(row['art'].get('size_oz',row.get('size',0))))==12
+    def sheet_page(number):
+        leading=data['start_slot']-1
+        page_rows=labels[max(0,number*data['layout']-leading):(number+1)*data['layout']-leading]
+        white_page=bool(page_rows) and all(white_label(row) for row in page_rows)
+        c.setFillColorRGB(*((1,1,1) if white_page else (0,0,0)));c.rect(0,0,612,792,stroke=0,fill=1)
+        # On mixed sheets, give each 12 oz label its surrounding padding and
+        # half of the adjacent gaps. Neighbouring artwork is never covered.
+        for slot,row in enumerate(page_rows,leading if number==0 else 0):
+            if white_page or not white_label(row):continue
+            x,y,w,h=boxes[slot];r,col=divmod(slot,2)
+            left=(boxes[slot-1][0]+boxes[slot-1][2]+x)/2 if col else 0
+            right=(x+w+boxes[slot+1][0])/2 if not col else 612
+            top=(boxes[slot-2][1]+y+h)/2 if r else 792
+            bottom=(y+boxes[slot+2][1]+boxes[slot+2][3])/2 if r<data['layout']//2-1 else 0
+            c.setFillColorRGB(1,1,1);c.rect(left,bottom,right-left,top-bottom,stroke=0,fill=1)
         # Cutting ticks stay outside the entire label grid, so they never
         # touch artwork even when the user chooses a zero-gap layout.
         left=min(b[0] for b in boxes);right=max(b[0]+b[2] for b in boxes)
@@ -239,14 +255,14 @@ def make_pdf(rows,data,alignment=False):
             c.drawCentredString(x+w/2,y+h/2-43,'This line must measure 1 inch')
         c.showPage()
     else:
-        black_page()
+        page_number=0;sheet_page(page_number)
         slot=data['start_slot']-1;count=0
         for r in rows:
             original_bytes=art_bytes(r['art']);reader=ImageReader(io.BytesIO(original_bytes))
             box=grind_box(r.get('grind_code'))
             point=valid_boxes(r['art'].get('grind_boxes')).get(box)
             for _ in range(r['bags']):
-                if slot==data['layout']:c.showPage();black_page();slot=0
+                if slot==data['layout']:c.showPage();page_number+=1;sheet_page(page_number);slot=0
                 x,y,w,h=boxes[slot]
                 iw,ih=reader.getSize()
                 rotated=data['layout']==8 and iw<ih
@@ -340,7 +356,8 @@ def label_sheets(request):
     rows=order_labels(plan,standard_labels);revision=sheet_revision(plan,rows)
     token=signing.dumps({'nonce':str(uuid.uuid4()),'user':request.user.pk,'plan':plan.pk if plan else None},salt='coffee-label-sheet')
     active_overrides={r['key'] for r in rows if r.get('standard_override')}
-    initial={'revision':revision,'queue_token':token,'selected':[r['key'] for r in rows if not r['issue']],
+    labeled={str(pk) for pk in PackingProgress.objects.filter(line__group__plan=plan).filter(Q(labeled_at__isnull=False)|Q(bagged_at__isnull=False)|Q(sealed_at__isnull=False)).values_list('line_id',flat=True)} if plan else set()
+    initial={'revision':revision,'queue_token':token,'selected':[r['key'] for r in rows if not r['issue'] and r['key'].split('-',1)[0] not in labeled],
              'standard_labels':sorted(active_overrides)}
     form=SheetForm(request.POST if request.method=='POST' else None,rows=rows,initial=initial)
     if request.method=='POST' and form.is_valid():
