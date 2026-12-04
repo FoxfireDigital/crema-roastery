@@ -2,6 +2,8 @@
 
 The Windows Companion prepares approved background curves and paired alarms in an operator-controlled Artisan window. It does not start or operate a roast. Photos and completed .alog uploads remain on the portal's batch controls.
 
+Connected Companion only offers unroasted batches marked **Measured** on Today, in an accepted, active plan. After marking a batch Measured, refresh the roast list. Clearing Measured removes it from the list and blocks preparing or loading its connected preparation until it is measured again. Completed, removed and otherwise unavailable batches remain excluded. This server rule does not require reinstalling Companion. Offline ZIPs cannot check live measurement status; compare those with Today before loading.
+
 ## Server setup
 
 Apply the normal migration chain, including `0009_companion_devices`, then set `PORTAL_COMPANION_ENABLED=1` for the web application. Connections are disabled by default. Use the same setting on all web workers. An upgrade of an older/private installation must add equivalent tables through that installation's existing migration chain; do not replace or fake its migrations with the fresh-install baseline.

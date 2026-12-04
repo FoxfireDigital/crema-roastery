@@ -150,16 +150,21 @@ def options(row,mode,library):
             result.append({'id':revision.pk,'name':c['name'],'charge':str(c['charge']),'drop':str(row.group.target_finish_temp_f if row.group.target_finish_temp_f is not None else c['drop'])})
     return result
 
+def usable_roast(row):
+    profiles.usable_row(row)
+    if not row.batch_id or not row.batch.measured_at:
+        raise ValidationError('Mark this roast Measured on Today before preparing it in Companion.')
+
 @api(('GET',),True)
 def roasts(request):
     result=[]
-    rows=PlannedBatch.objects.filter(group__plan__accepted_at__isnull=False,group__plan__closed_at__isnull=True,group__plan__removed_at__isnull=True).select_related('roaster','batch','group__coffee','group__plan').prefetch_related('group__orders').order_by('group__plan__date','group__plan_id','id')[:1000]
+    rows=PlannedBatch.objects.filter(batch__measured_at__isnull=False,group__plan__accepted_at__isnull=False,group__plan__closed_at__isnull=True,group__plan__removed_at__isnull=True).select_related('roaster','batch','group__coffee','group__plan').prefetch_related('group__orders').order_by('group__plan__date','group__plan_id','id')[:1000]
     revisions={}
     for revision in ArtisanProfileRevision.objects.all():revisions.setdefault(revision.profile_key,revision)
     library=[(entry,revisions.get(entry['key'])) for entry in profiles.library_entries()]
     levels=dict((name,i) for i,(name,_) in enumerate(profiles.ROAST_LEVELS))
     for row in rows:
-        try:profiles.usable_row(row)
+        try:usable_roast(row)
         except ValidationError:continue
         result.append({'id':row.pk,'plan':row.group.plan_id,'date':str(row.group.plan.date),'coffee':row.group.coffee.name,'roast':row.group.roast_level,'roaster':row.roaster.name,'green':str(row.batch.green_oz if row.batch_id else row.green_oz),'fingerprint':profiles.row_fingerprint(row),'profiles':{'first':options(row,'first',library),'second':options(row,'second',library)}})
     result.sort(key=lambda r:(r['date'],r['plan'],0 if r['roaster'].casefold()=='x-e' else 1,r['roaster'],levels.get(r['roast'],99),r['id']))
@@ -175,7 +180,7 @@ def prepare(request,pk):
     with transaction.atomic():
         initial=profiles.preparation_row(pk)
         RoastPlan.all_objects.select_for_update().get(pk=initial.group.plan_id)
-        row=profiles.preparation_row(pk,lock=True);profiles.usable_row(row)
+        row=profiles.preparation_row(pk,lock=True);usable_roast(row)
         if data.get('fingerprint')!=profiles.row_fingerprint(row):raise ValidationError('This load changed. Refresh and review it again.')
         revision=ArtisanProfileRevision.objects.select_for_update().filter(pk=choice).first()
         if not revision:raise ValidationError('Choose a current approved profile.')
@@ -193,6 +198,7 @@ def prepare(request,pk):
 def validate(request,preparation_id):
     prepared=ArtisanPreparation.objects.filter(pk=preparation_id,created_by=request.user).first()
     if not prepared or not profiles.preparation_current(prepared):return error('This preparation changed or is no longer available. Refresh the roast list.',409)
+    usable_roast(profiles.preparation_row(prepared.planned_batch_id))
     return reply({'current':True,'fingerprint':prepared.snapshot['fingerprint']})
 
 @api(authenticated=True)
