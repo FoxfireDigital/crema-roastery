@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST
 from django.utils import timezone
 from django.http import FileResponse,Http404,HttpResponse
 from django.shortcuts import get_object_or_404,render,redirect
-from .models import Coffee,RoastPlan,IncomingOrderLine,LabelPrintRun,LabelQueueLock,LabelArtwork,ArtworkCoffeeDecision
+from .models import Coffee,RoastPlan,IncomingOrderLine,LabelPrintRun,LabelQueueLock,LabelArtwork,ArtworkCoffeeDecision,PlanEvent
 from .packing import packing_token
 from .artwork_rules import NEUTRAL_ROAST,neutral_allowed,validate_masks
 from .artwork_grind import DOT_RADIUS, grind_box, grind_boxes, valid_boxes
@@ -100,9 +100,21 @@ def find_art(coffee,label,size,roast,temp=None,grind=None):
         return priority,bool(art.get('db')),art.get('created_at',''),art['preferred'],art['width']*art['height']
     return max(matching,key=rank),''
 
+def standard_artwork_token(line):
+    """Scope a confirmation to this order's actual product and packing choices."""
+    values=[line.pk,line.group_id,line.product_coffee_id,line.product_label_id,
+            line.group.roast_level,str(line.group.target_finish_temp_f),
+            str(line.finished_oz),line.grind,line.packaging]
+    return hashlib.sha256(json.dumps(values,sort_keys=True).encode()).hexdigest()
+
+
 def order_labels(plan,standard_labels=()):
     rows=[]
     if not plan:return rows
+    approvals={}
+    for event in PlanEvent.objects.filter(plan=plan,action='label_art_confirm').order_by('pk'):
+        for approved in event.details.get('rows',[]):
+            if isinstance(approved,dict) and isinstance(approved.get('key'),str):approvals[approved['key']]=approved
     lines=IncomingOrderLine.objects.filter(group__plan=plan).select_related('group__plan','group__coffee','group__label_variant','product_coffee','product_label')
     for line in lines:
         packs=[];total=Decimal(0)
@@ -128,16 +140,20 @@ def order_labels(plan,standard_labels=()):
             if not issue and layout not in (4,8):issue='Confirm four- or eight-per-sheet layout in Bagging / labels.'
             standard=line.ordered_coffee.standard_roast
             fallback=None
-            if not art and line.ordered_coffee.kind=='single_origin' and standard and known_grind and layout in (4,8) and (roast!=standard or line.group.target_finish_temp_f is not None):
-                candidate,_=find_art(coffee,label,size,standard,grind=line.grind)
-                if candidate and candidate.get('per_sheet',layout)==layout:
-                    fallback=candidate
-            override=bool(fallback and key in standard_labels)
+            if not art and line.ordered_coffee.active and standard and known_grind and layout in (4,8):
+                candidates=[a for a in catalog() if a['coffee']==coffee and a['label']==label
+                            and Decimal(a['size_oz'])==size and a.get('per_sheet',layout)==layout
+                            and (not a['blocked'] or a['blocked'].startswith('Artwork says '))]
+                if candidates:fallback=max(candidates,key=lambda a:(a['roast']==standard,bool(a.get('db')),a.get('created_at',''),a['preferred'],a['width']*a['height']))
+            approval=approvals.get(key,{})
+            confirmed=bool(fallback and approval.get('line_token')==standard_artwork_token(line)
+                           and approval.get('artwork_id')==fallback['id'] and approval.get('artwork_sha256')==fallback['sha256'])
+            override=bool(fallback and (key in standard_labels or confirmed))
             if override:art,issue=fallback,''
             rows.append({'key':key,'line_token':packing_token(line),'coffee':coffee,'label':label,
                          'reference':line.reference,'size':format(size.normalize(),'f'),'grind':line.get_grind_display(),'grind_code':line.grind,
                          'bags':bags,'layout':layout,'art':art,'issue':issue,'standard_art':fallback,
-                         'standard_override':override,'planned_roast':roast})
+                         'standard_override':override,'confirmed_standard_art':confirmed,'planned_roast':roast})
     return rows
 
 def order_revision(plan,rows):
