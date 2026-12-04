@@ -104,7 +104,7 @@ def standard_artwork_token(line):
     """Scope a confirmation to this order's actual product and packing choices."""
     values=[line.pk,line.group_id,line.product_coffee_id,line.product_label_id,
             line.group.roast_level,str(line.group.target_finish_temp_f),
-            str(line.finished_oz),line.grind,line.packaging]
+            format(Decimal(str(line.finished_oz)).quantize(Decimal('.01')),'f'),line.grind,line.packaging]
     return hashlib.sha256(json.dumps(values,sort_keys=True).encode()).hexdigest()
 
 
