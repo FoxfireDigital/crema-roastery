@@ -208,6 +208,12 @@ def planner(request):
                     if not row.group.orders.exists() or not row.roaster.active:raise ValidationError('Restore the order and choose an active roaster before restoring this draft.')
                     row.group.auto_batches=False;row.group.save(update_fields=['auto_batches'])
                     row.removed_at=None;row.save()
+                elif action=='remaining_round':
+                    if request.POST.get('confirmed')!='on':raise ValidationError('Confirm that the earlier production belongs to completed work.')
+                    from .planning_rounds import continue_remaining
+                    g=get_object_or_404(RoastGroup,pk=request.POST.get('group'),plan=plan)
+                    continue_remaining(plan,g,request.user)
+                    messages.success(request,'Remaining work separated. Existing unstarted drafts moved unchanged; review stock and size the new round before accepting.')
                 elif action=='profile_loss':
                     g=get_object_or_404(RoastGroup,pk=request.POST.get('group'),plan=plan)
                     loss=number(request.POST.get('profile_loss'))
@@ -333,6 +339,7 @@ def planner(request):
             visible=group.orders.all() if show_completed else group.orders.exclude(pk__in=completed_lines)
             data['references']=list(visible.values_list('reference',flat=True).distinct())
             data['all_orders_completed']=bool(data['target']) and not group.orders.exclude(pk__in=completed_lines).exists()
+            data['mixed_completion']=group.orders.filter(pk__in=completed_lines).exists() and group.orders.exclude(pk__in=completed_lines).exists()
             if (data['target'] or data['rows']) and (show_completed or not data['all_orders_completed']):groups.append(data)
             total_target+=data['target']
             if not data['all_orders_completed']:total_green+=data['green_needed']

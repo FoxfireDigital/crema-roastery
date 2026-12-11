@@ -31,8 +31,10 @@ def route_flavors(plan):
     """Reroute only unstarted allocations; callers hold the plan lock."""
     from .planning import group_for
     changed=False
+    rounds=set(plan.events.filter(action='production_round').values_list('details__new_group',flat=True))
     lines=IncomingOrderLine.objects.filter(group__plan=plan,product_coffee__kind='flavored',product_coffee__roast_base__isnull=False).select_related('group','product_coffee','product_label')
     for line in lines:
+        if line.group_id in rounds:continue
         if line.group.planned_batches.filter(batch__isnull=False).exists():continue
         target=group_for(plan,{'coffee':line.product_coffee,'label_variant':line.product_label,'roast_level':'Medium','target_finish_temp_f':None},line.group.legacy_order)
         if target.pk==line.group_id:continue
