@@ -20,7 +20,8 @@ def continue_remaining(plan,group,actor):
     before=[]
     for line in pending:
         before.append({'id':line.pk,'group':line.group_id,'coffee':line.ordered_coffee.pk,'label':line.ordered_label.pk if line.ordered_label else None})
-        line.product_coffee=line.ordered_coffee;line.product_label=line.ordered_label;line.group=target
+        coffee,label=line.ordered_coffee,line.ordered_label
+        line.product_coffee=coffee;line.product_label=label;line.group=target
         line.save(update_fields=['product_coffee','product_label','group'])
     drafts=list(group.planned_batches.filter(batch__isnull=True).values_list('pk',flat=True))
     group.planned_batches.filter(pk__in=drafts).update(group=target)
