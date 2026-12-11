@@ -1,0 +1,16 @@
+{% extends 'portal/base.html' %}{% block content %}
+<h1>Complete wholesale items · Plan #{{ plan.pk }}</h1>
+<section class="card"><p>Select the coffees whose production and packing are finished. This clears them from active work while preserving their demand, roast results, stock records and saved checklist times.</p>
+<p>For an order containing both finished blends and unfinished flavors, complete only the finished items.</p>
+{% if error %}<p class="danger" role="alert">{{ error }}</p>{% endif %}
+<form method="post">{% csrf_token %}<input type="hidden" name="review_token" value="{{ review_token }}">
+<p><button type="button" class="secondary" id="select-unflavored">Select unflavored items</button> <button type="button" class="secondary" id="clear-completion">Clear selection</button></p>
+<div class="scroll"><table><thead><tr><th>Complete</th><th>Customer / order</th><th>Coffee / roast</th><th>Packages</th><th>Grind</th></tr></thead><tbody>{% for line in lines %}<tr data-kind="{{ line.ordered_coffee.kind }}"><td>{% if line.production_completed %}Completed{% else %}<input type="checkbox" name="lines" value="{{ line.pk }}" aria-label="Complete {{ line.ordered_coffee }} for {{ line.customer }}">{% endif %}</td><td>{{ line.customer }} · Wholesale #{{ line.wholesale_order_id }}</td><td>{{ line.ordered_coffee }} · {{ line.group.roast_level }}{% if line.ordered_coffee.kind == 'flavored' %}<br><small>Flavoring work</small>{% endif %}</td><td>{% for pack in line.packaging %}{{ pack.bags }} × {{ pack.size_oz }} oz{% if not forloop.last %}<br>{% endif %}{% endfor %}<br><small>{{ line.finished_oz|floatformat:1 }} oz total</small></td><td>{{ line.get_grind_display }}</td></tr>{% empty %}<tr><td colspan="5">No wholesale items on this plan.</td></tr>{% endfor %}</tbody></table></div>
+<label><input type="checkbox" name="confirmed" required> The selected coffees and all their packing work are complete.</label>
+<label for="wholesale-completion-note">Note (optional)</label><input id="wholesale-completion-note" name="reason" maxlength="500">
+<button type="submit">Complete selected items &amp; clear active work</button></form>
+<p><a href="/planning/?plan={{ plan.pk }}">Back to plan</a></p></section>
+<script nonce="{{ request.csp_nonce }}">
+document.querySelector('#select-unflavored').addEventListener('click',()=>{for(const row of document.querySelectorAll('tr[data-kind]')){const box=row.querySelector('input[name=lines]');if(box)box.checked=row.dataset.kind!=='flavored';}});
+document.querySelector('#clear-completion').addEventListener('click',()=>{for(const box of document.querySelectorAll('input[name=lines]'))box.checked=false;});
+</script>{% endblock %}

@@ -96,3 +96,67 @@ def complete_order(request,pk):
     plan=order.imported_plan;completed=order.pk in completed_order_ids(plan)
     blocked='Use an active plan.' if plan.closed_at or plan.removed_at or plan.historical else source_hold_reason(order) or ('Review the dismissed order first.' if order.dismissed_at else '')
     return render(request,'portal/complete_order.html',{'order':order,'lines':lines,'completed':completed,'blocked':blocked,'missing_checks':missing,'error':error,'review_token':review_token(order,request.user)},status=status)
+
+
+def line_snapshots(plan):
+    return {row['id']:json.loads(json.dumps(row,default=str)) for row in IncomingOrderLine.objects.filter(group__plan=plan).order_by('pk').values()}
+
+def completed_line_ids(plan):
+    if not plan:return set()
+    result=set(IncomingOrderLine.objects.filter(group__plan=plan,import_order_id__in=completed_order_ids(plan)).values_list('pk',flat=True))
+    snapshots=line_snapshots(plan);seen=set()
+    for event in plan.events.filter(details__has_key='production_line_completion').order_by('-pk'):
+        for decision in event.details['production_line_completion']:
+            pk=decision.get('line')
+            if pk in seen:continue
+            seen.add(pk)
+            if decision.get('state')=='completed' and decision.get('snapshot')==snapshots.get(pk):result.add(pk)
+    return result
+
+@transaction.atomic
+def archive_wholesale_lines(plan,line_ids,actor,reason):
+    if not actor.is_active or not actor.is_staff:raise ValidationError('Staff access is required.')
+    if not str(reason).strip() or len(reason)>500:raise ValidationError('Record a completion note, up to 500 characters.')
+    plan=RoastPlan.all_objects.select_for_update().get(pk=plan.pk)
+    if plan.closed_at or plan.removed_at or plan.historical:raise ValidationError('Use an active plan.')
+    ids=set(line_ids)
+    if not ids or len(ids)>500:raise ValidationError('Select between one and 500 wholesale items.')
+    lines=list(IncomingOrderLine.objects.select_for_update().filter(pk__in=ids,group__plan=plan,source='manual',wholesale_order__isnull=False).order_by('pk'))
+    if {line.pk for line in lines}!=ids:raise ValidationError('A selected item moved or is not an active wholesale item on this plan.')
+    done=completed_line_ids(plan);snapshots=line_snapshots(plan)
+    decisions=[{'line':line.pk,'state':'completed','snapshot':snapshots[line.pk]} for line in lines if line.pk not in done]
+    if decisions:PlanEvent.objects.create(plan=plan,actor=actor,action='wholesale_completed',details={'production_line_completion':decisions,'reason':reason,'demand_and_results_retained':True})
+    return [decision['line'] for decision in decisions]
+
+WHOLESALE_COMPLETION_SALT='crema-wholesale-completion-v1'
+
+def wholesale_review_token(plan,user):
+    from django.core import signing
+    rows=list(IncomingOrderLine.objects.filter(group__plan=plan,wholesale_order__isnull=False).order_by('pk').values())
+    return signing.dumps({'plan':plan.pk,'version':plan.version,'actor':user.pk,'rows':hashlib.sha256(json.dumps(rows,default=str,sort_keys=True).encode()).hexdigest()},salt=WHOLESALE_COMPLETION_SALT)
+
+@staff_member_required
+@require_http_methods(['GET','POST'])
+def complete_wholesale(request,pk):
+    from django.core import signing
+    from django.contrib import messages
+    from django.shortcuts import get_object_or_404,redirect,render
+    plan=get_object_or_404(RoastPlan,pk=pk)
+    error='';status=200
+    if request.method=='POST':
+        try:
+            with transaction.atomic():
+                plan=RoastPlan.objects.select_for_update().get(pk=pk)
+                token=signing.loads(request.POST.get('review_token',''),salt=WHOLESALE_COMPLETION_SALT,max_age=1800)
+                if token!=signing.loads(wholesale_review_token(plan,request.user),salt=WHOLESALE_COMPLETION_SALT):raise ValidationError('This plan or its wholesale items changed. Reload before completing items.')
+                if request.POST.get('confirmed')!='on':raise ValidationError('Confirm that the selected coffees and packing are complete.')
+                selected=[int(value) for value in request.POST.getlist('lines')]
+                changed=archive_wholesale_lines(plan,selected,request.user,request.POST.get('reason','').strip() or 'Operator confirmed selected wholesale coffees and packing complete.')
+            messages.success(request,f'{len(changed)} wholesale items completed and cleared from active work. Recorded production and stock are retained.')
+            return redirect('/planning/?plan='+str(plan.pk))
+        except (ValidationError,signing.BadSignature,ValueError) as exc:
+            error='; '.join(exc.messages) if isinstance(exc,ValidationError) else 'The selection or review expired. Reload before completing items.';status=409
+    done=completed_line_ids(plan)
+    lines=list(IncomingOrderLine.objects.filter(group__plan=plan,wholesale_order__isnull=False).select_related('group__coffee','product_coffee','product_label','wholesale_order').order_by('wholesale_order_id','pk'))
+    for line in lines:line.production_completed=line.pk in done
+    return render(request,'portal/complete_wholesale.html',{'plan':plan,'lines':lines,'error':error,'review_token':wholesale_review_token(plan,request.user)},status=status)

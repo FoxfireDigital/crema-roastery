@@ -19,10 +19,10 @@ def completion_checks(plan):
     issues=[];lines=list(IncomingOrderLine.objects.filter(group__plan=plan).select_related('group__coffee','product_coffee','product_label'))
     if not lines:issues.append('Add orders before closing a plan; use Delete for an empty draft.')
     progress={p.line_id:p for p in PackingProgress.objects.filter(line__in=lines)}
-    from .completed_orders import completed_order_ids
-    completed_ids=completed_order_ids(plan)
+    from .completed_orders import completed_line_ids
+    completed_ids=completed_line_ids(plan)
     for line in lines:
-        if line.import_order_id in completed_ids:continue
+        if line.pk in completed_ids:continue
         label=line.reference or f'Order row #{line.pk}';accounted=Decimal(0)
         try:
             for pack in line.packaging:
@@ -67,6 +67,8 @@ def completion_snapshot(plan):
         'stock':[{'stock_id':a.stock_id,'line_id':a.line_id,'amount_oz':a.amount_oz,'source_coffee':a.stock.coffee.name,'ordered_coffee':a.line.ordered_coffee.name} for a in RoastedStockAllocation.objects.filter(line__group__plan=plan,status='used').select_related('stock__coffee','line__product_coffee','line__group__coffee')]}
     from .completed_orders import completed_order_ids
     result['owner_confirmed_completed_orders']=sorted(completed_order_ids(plan))
+    from .completed_orders import completed_line_ids
+    result['owner_confirmed_completed_lines']=sorted(completed_line_ids(plan))
     result['finished_coverage']=plan_coverage(plan)
     return json.loads(json.dumps(result,default=str))
 
