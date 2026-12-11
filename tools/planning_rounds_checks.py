@@ -21,7 +21,7 @@ def run_planning_rounds_checks(client,user):
     group.label_variant=label;group.save(update_fields=['label_variant'])
     inherited=IncomingOrderLine.objects.create(group=group,wholesale_order=order,source='manual',finished_oz=12,grind='whole',packaging=[{'size_oz':12,'bags':1,'per_sheet':4}])
     machine=Roaster.objects.order_by('max_green_oz').first()
-    actual=Batch.objects.create(date=plan.date,operator=user,roaster=machine,coffee=base,green_oz=16,roasted_oz=13,roast_level='Medium',planned_group=group,measured_at=timezone.now(),roasted_at=timezone.now(),cooled_at=timezone.now())
+    actual=Batch.objects.create(date=plan.date,operator=user,roaster=machine,coffee=base,label_variant=label,green_oz=16,roasted_oz=13,roast_level='Medium',planned_group=group,measured_at=timezone.now(),roasted_at=timezone.now(),cooled_at=timezone.now())
     PlannedBatch.objects.create(group=group,roaster=machine,green_oz=16,batch=actual)
     draft=PlannedBatch.objects.create(group=group,roaster=machine,green_oz=32)
     physical=list(Batch.objects.filter(pk=actual.pk).values());completed_before=list(IncomingOrderLine.objects.filter(pk=done.pk).values());draft_before=PlannedBatch.objects.filter(pk=draft.pk).values().get()
