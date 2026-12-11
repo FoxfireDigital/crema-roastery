@@ -46,6 +46,14 @@ def run_completed_orders_checks(client,user):
         response=client.post(f'/labels/?plan={plan.pk}',data);assert response.status_code==200 and response['Content-Type']=='application/pdf'
         order.fulfillment_status='fulfilled';order.api_source_signature='new-api-baseline';order.lines[0].update(fulfilled=True,api_line_id='fixture-api-id');order.save()
         assert completed_order_ids(plan)=={order.pk} and not source_hold_reason(order)
+        from portal.order_import import import_rows
+        assert not next(row for row in import_rows() if row['order'].pk==order.pk)['production_review_url']
+        review_path=f'/imports/{order.pk}/production/'.encode()
+        for url in ('/imports/',f'/planning/?plan={plan.pk}'):
+            response=client.get(url);assert response.status_code==200 and review_path not in response.content
+        order.source_changed=True;order.save()
+        assert next(row for row in import_rows() if row['order'].pk==order.pk)['production_review_url']
+        order.source_changed=False;order.save()
         order.source_changed=True;order.save();assert not completed_order_ids(plan)
         order.source_changed=False;order.save();done.finished_oz=13;done.save();assert not completed_order_ids(plan)
         done.finished_oz=12;done.save();assert completed_order_ids(plan)=={order.pk}

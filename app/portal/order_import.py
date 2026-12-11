@@ -335,6 +335,8 @@ def order_import(request):
 
 
 def import_rows(dismissed=False):
+    from .completed_orders import completed_order_ids
+    completed_by_plan={}
     rows=[]
     coffee_names={str(pk):name for pk,name in Coffee.objects.values_list('pk','name')}
     for order in ImportOrder.objects.filter(dismissed_at__isnull=not dismissed).select_related('imported_plan','store')[:1000]:
@@ -368,7 +370,10 @@ def import_rows(dismissed=False):
         from .production_orders import source_hold_reason,production_confirmed
         rows[-1]['alert']=source_hold_reason(order) if not historical and order.imported_at else ''
         rows[-1]['production_confirmed']=production_confirmed(order) if order.imported_at else False
-        rows[-1]['production_review_url']=f'/imports/{order.pk}/production/' if order.imported_at and order.fulfillment_status=='fulfilled' and not historical and not closed else ''
+        if order.imported_plan_id not in completed_by_plan:
+            completed_by_plan[order.imported_plan_id]=completed_order_ids(order.imported_plan)
+        completed=order.pk in completed_by_plan[order.imported_plan_id]
+        rows[-1]['production_review_url']=f'/imports/{order.pk}/production/' if order.imported_at and order.fulfillment_status=='fulfilled' and not historical and not closed and not completed else ''
         if closed:
             from .subscription_planning import forecast_hold
             early=forecast_hold(order)
