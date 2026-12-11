@@ -332,7 +332,8 @@ def planner(request):
                 row.yield_suggestion=yield_suggestion(group,row.roaster,row.green_oz,row.display_loss) if not row.batch_id else None
             visible=group.orders.all() if show_completed else group.orders.exclude(pk__in=completed_lines)
             data['references']=list(visible.values_list('reference',flat=True).distinct())
-            if data['target'] or data['rows']:groups.append(data)
+            data['all_orders_completed']=bool(data['target']) and not group.orders.exclude(pk__in=completed_lines).exists()
+            if (data['target'] or data['rows']) and (show_completed or not data['all_orders_completed']):groups.append(data)
             total_target+=data['target'];total_green+=data['green_needed']
     orders=list(IncomingOrderLine.objects.filter(group__plan=plan).select_related('group__coffee','group__label_variant','product_coffee','product_label','import_order__store')) if plan else []
     if not show_completed:orders=[line for line in orders if line.pk not in completed_lines]

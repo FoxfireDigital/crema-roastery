@@ -54,5 +54,18 @@ def run_wholesale_completion_checks(client,user):
         # A later correction invalidates the decision instead of hiding changed work.
         done.grind='regular';done.save();assert not completed_line_ids(plan)
         done.grind='whole';done.save();assert completed_line_ids(plan)=={done.pk}
+        # Completed coffee keeps its consumption: partial completion cannot make
+        # the remaining flavor look covered by the same finished production.
+        plan.accepted_at=None;plan.accepted_by=None;plan.save(update_fields=['accepted_at','accepted_by'])
+        assert client.post(f'/plans/{plan.pk}/accept/',{'version':plan.version}).status_code==302
+        plan.refresh_from_db();assert plan.accepted_at is None
+        from portal.completed_orders import archive_wholesale_lines
+        archive_wholesale_lines(plan,[pending.pk],user,'All physical work completed; recorded weight gap retained')
+        assert client.post(f'/plans/{plan.pk}/accept/',{'version':plan.version}).status_code==302
+        plan.refresh_from_db();assert plan.accepted_at
+        assert client.get(f'/planning/?plan={plan.pk}').context['groups']==[]
+        history=client.get(f'/planning/?plan={plan.pk}&show_completed=1')
+        assert history.context['groups'][0]['all_orders_completed'] and b'historical discrepancy' in history.content
+        assert plan_coverage(plan)['rows']==coverage and list(Batch.objects.filter(pk=batch.pk).values())==physical
         transaction.set_rollback(True)
     print('PASS: selected wholesale completion after production starts, untouched flavor demand/physical records/coverage, visible history, stale/source/role/CSRF/replay guards.')
