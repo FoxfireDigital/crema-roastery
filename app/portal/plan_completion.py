@@ -19,7 +19,10 @@ def completion_checks(plan):
     issues=[];lines=list(IncomingOrderLine.objects.filter(group__plan=plan).select_related('group__coffee','product_coffee','product_label'))
     if not lines:issues.append('Add orders before closing a plan; use Delete for an empty draft.')
     progress={p.line_id:p for p in PackingProgress.objects.filter(line__in=lines)}
+    from .completed_orders import completed_order_ids
+    completed_ids=completed_order_ids(plan)
     for line in lines:
+        if line.import_order_id in completed_ids:continue
         label=line.reference or f'Order row #{line.pk}';accounted=Decimal(0)
         try:
             for pack in line.packaging:

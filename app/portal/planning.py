@@ -311,6 +311,8 @@ def planner(request):
             status=400
         if plan:plan.refresh_from_db()
     from .production import yield_suggestion
+    from .completed_orders import completed_order_ids
+    completed_ids=completed_order_ids(plan);show_completed=request.GET.get('show_completed')=='1'
     groups=[];total_target=Decimal(0);total_green=Decimal(0)
     if plan:
         from .finished_coverage import plan_coverage
@@ -322,10 +324,12 @@ def planner(request):
             data['suggestion']=None
             for row in data['rows']:
                 row.yield_suggestion=yield_suggestion(group,row.roaster,row.green_oz,row.display_loss) if not row.batch_id else None
-            data['references']=list(group.orders.values_list('reference',flat=True).distinct())
+            visible=group.orders.all() if show_completed else group.orders.exclude(import_order_id__in=completed_ids)
+            data['references']=list(visible.values_list('reference',flat=True).distinct())
             if data['target'] or data['rows']:groups.append(data)
             total_target+=data['target'];total_green+=data['green_needed']
     orders=list(IncomingOrderLine.objects.filter(group__plan=plan).select_related('group__coffee','group__label_variant','product_coffee','product_label','import_order__store')) if plan else []
+    if not show_completed:orders=[line for line in orders if line.import_order_id not in completed_ids]
     if orders:
         from .plan_roast import blocked_groups, eligible, started_packing
         eligible_lines=[line for line in orders if eligible(line)]
@@ -338,6 +342,7 @@ def planner(request):
     context={'plan':plan,'plans':RoastPlan.objects.all()[:25],'form':form,'editing':editing,'groups':groups,'orders':orders,'roasters':Roaster.objects.filter(active=True),'total_target':total_target,'total_green':total_green,'missing_defaults':missing_defaults,'roast_levels':ROAST_LEVELS}
     for machine in context['roasters']:machine.yield_mid=(machine.capacity or Decimal(0))/2
     context['coverage']=finished if plan else None
+    context.update(completed_retail_count=len(completed_ids),show_completed=show_completed)
     from .views import clock_context
     from .order_import import import_rows
     from .models import HistoricalRoast
