@@ -63,7 +63,8 @@ def run_wholesale_completion_checks(client,user):
         archive_wholesale_lines(plan,[pending.pk],user,'All physical work completed; recorded weight gap retained')
         assert client.post(f'/plans/{plan.pk}/accept/',{'version':plan.version}).status_code==302
         plan.refresh_from_db();assert plan.accepted_at
-        assert client.get(f'/planning/?plan={plan.pk}').context['groups']==[]
+        active_page=client.get(f'/planning/?plan={plan.pk}')
+        assert active_page.context['groups']==[] and active_page.context['total_green']==0
         history=client.get(f'/planning/?plan={plan.pk}&show_completed=1')
         assert history.context['groups'][0]['all_orders_completed'] and b'historical discrepancy' in history.content
         assert plan_coverage(plan)['rows']==coverage and list(Batch.objects.filter(pk=batch.pk).values())==physical
