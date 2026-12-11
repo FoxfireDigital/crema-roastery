@@ -1,0 +1,16 @@
+{% extends 'portal/base.html' %}{% block content %}
+<h1>Complete order · {{ order.reference }}</h1>
+<section class="card"><p>{{ order.customer }} · Plan #{{ order.imported_plan_id }} · Shipping: {{ order.fulfillment_status }}</p>
+<p>Shipping and production are tracked separately. Complete this order when its coffee and packing work are finished, whether you print the shipping label before or afterward.</p>
+<ul>{% for line in lines %}<li>{{ line.ordered_coffee }} · {{ line.group.roast_level }} · {{ line.finished_oz|floatformat:1 }} oz · {{ line.get_grind_display }}</li>{% endfor %}</ul>
+{% if error %}<p class="danger" role="alert">{{ error }}</p>{% endif %}
+{% if completed %}<p>This order is already completed and archived from active work.</p>
+{% elif blocked %}<p class="danger">{{ blocked }}</p>
+{% else %}{% if missing_checks %}<p class="notice warning">Some packing steps are not checked in Crema. You can confirm the order below if the physical work is complete. Recorded weights and checklist times remain as saved.</p>{% endif %}
+<form method="post">{% csrf_token %}<input type="hidden" name="review_token" value="{{ review_token }}">
+<label><input type="checkbox" name="confirmed" required> All coffee and packing work for this order is complete.</label>
+<label for="completion-reason">Note (optional)</label><input id="completion-reason" name="reason" maxlength="500">
+<button type="submit">Complete order &amp; clear active work</button></form>{% endif %}
+<p>Order details, roast results and stock records stay in the plan’s history. Use Show completed orders to review them or print labels again.</p>
+<a class="button secondary" href="/planning/?plan={{ order.imported_plan_id }}">Back to plan</a></section>
+{% endblock %}

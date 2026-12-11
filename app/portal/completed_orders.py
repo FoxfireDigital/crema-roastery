@@ -49,3 +49,50 @@ def archive_completed_orders(plan,order_ids,actor,reason):
         changed.append(order.pk)
     if changed:PlanEvent.objects.create(plan=plan,actor=actor,action='orders_completed',details={'orders':changed,'reason':reason,'demand_and_results_retained':True})
     return changed
+
+
+COMPLETION_SALT='crema-order-completion-v1'
+
+def review_token(order,user):
+    from django.core import signing
+    from .production_orders import source_fingerprint
+    return signing.dumps({'order':order.pk,'actor':user.pk,'plan_version':order.imported_plan.version,
+        'source':source_fingerprint(order),'allocations':hashlib.sha256(json.dumps(allocation_snapshot(order,order.imported_plan),sort_keys=True).encode()).hexdigest()},salt=COMPLETION_SALT)
+
+from django.contrib.admin.views.decorators import staff_member_required
+from django.views.decorators.http import require_http_methods
+
+@staff_member_required
+@require_http_methods(['GET','POST'])
+def complete_order(request,pk):
+    from django.core import signing
+    from django.contrib import messages
+    from django.shortcuts import get_object_or_404,redirect,render
+    from .production_orders import source_hold_reason
+    from .packing import applicable_steps
+    from .models import PackingProgress
+    order=get_object_or_404(ImportOrder.objects.select_related('imported_plan'),pk=pk)
+    if not order.imported_plan_id:return redirect('order_import')
+    error='';status=200
+    if request.method=='POST':
+        try:
+            with transaction.atomic():
+                plan=RoastPlan.all_objects.select_for_update().get(pk=order.imported_plan_id)
+                order=ImportOrder.objects.select_for_update(of=('self',)).select_related('imported_plan').get(pk=pk)
+                if order.imported_plan_id!=plan.pk:raise ValidationError('This order moved. Reload before completing it.')
+                token=signing.loads(request.POST.get('review_token',''),salt=COMPLETION_SALT,max_age=1800)
+                expected=signing.loads(review_token(order,request.user),salt=COMPLETION_SALT)
+                if token!=expected:raise ValidationError('The order, packing details or plan changed. Reload before completing it.')
+                if request.POST.get('confirmed')!='on':raise ValidationError('Confirm that all production and packing for this order are complete.')
+                if order.dismissed_at or source_hold_reason(order):raise ValidationError(source_hold_reason(order) or 'Review the dismissed order before completing it.')
+                archive_completed_orders(plan,[order.pk],request.user,request.POST.get('reason','').strip() or 'Operator confirmed all production and packing complete in Crema.')
+            messages.success(request,'Order completed and cleared from active work. Production history and recorded stock are retained.')
+            return redirect('/planning/?plan='+str(plan.pk))
+        except (ValidationError,signing.BadSignature) as exc:
+            error='; '.join(exc.messages) if isinstance(exc,ValidationError) else 'The review expired. Reload before completing the order.';status=409
+    lines=list(IncomingOrderLine.objects.filter(import_order=order,group__plan=order.imported_plan).select_related('group__coffee','product_coffee','product_label'))
+    progress={p.line_id:p for p in PackingProgress.objects.filter(line__in=lines)}
+    missing=any(not progress.get(line.pk) or any(not getattr(progress[line.pk],key) for key,_ in applicable_steps(line)) for line in lines)
+    plan=order.imported_plan;completed=order.pk in completed_order_ids(plan)
+    blocked='Use an active plan.' if plan.closed_at or plan.removed_at or plan.historical else source_hold_reason(order) or ('Review the dismissed order first.' if order.dismissed_at else '')
+    return render(request,'portal/complete_order.html',{'order':order,'lines':lines,'completed':completed,'blocked':blocked,'missing_checks':missing,'error':error,'review_token':review_token(order,request.user)},status=status)

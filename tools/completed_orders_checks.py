@@ -52,7 +52,7 @@ def run_completed_orders_checks(client,user):
         for url in ('/imports/',f'/planning/?plan={plan.pk}'):
             response=client.get(url);assert response.status_code==200 and review_path not in response.content
         order.source_changed=True;order.save()
-        assert next(row for row in import_rows() if row['order'].pk==order.pk)['production_review_url']
+        assert next(row for row in import_rows() if row['order'].pk==order.pk)['alert']
         order.source_changed=False;order.save()
         order.source_changed=True;order.save();assert not completed_order_ids(plan)
         order.source_changed=False;order.save();done.finished_oz=13;done.save();assert not completed_order_ids(plan)

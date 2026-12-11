@@ -330,6 +330,7 @@ def planner(request):
             total_target+=data['target'];total_green+=data['green_needed']
     orders=list(IncomingOrderLine.objects.filter(group__plan=plan).select_related('group__coffee','group__label_variant','product_coffee','product_label','import_order__store')) if plan else []
     if not show_completed:orders=[line for line in orders if line.import_order_id not in completed_ids]
+    for line in orders:line.production_completed=line.import_order_id in completed_ids
     if orders:
         from .plan_roast import blocked_groups, eligible, started_packing
         eligible_lines=[line for line in orders if eligible(line)]
