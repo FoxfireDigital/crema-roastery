@@ -30,6 +30,9 @@ def run_completed_orders_checks(client,user):
         assert list(IncomingOrderLine.objects.filter(group=group).order_by('pk').values())==before
         assert not PackingProgress.objects.filter(line=done).exists()
         assert summary(group,plan.estimated_loss_pct)['target']==target and plan_coverage(plan)['rows']==coverage
+        from portal.plan_completion import completion_snapshot
+        snapshot=completion_snapshot(plan);assert snapshot['owner_confirmed_completed_orders']==[order.pk]
+        assert not any(snapshot['orders'][0]['packing'].values())
         order.refresh_from_db();assert order.imported_plan_id==plan.pk and not readiness(order)[0]
         assert [r['line'].pk for r in packing_context(plan)['rows']]==[waiting.pk]
         assert len(packing_context(plan,include_completed=True)['rows'])==2
