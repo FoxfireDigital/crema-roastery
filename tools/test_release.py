@@ -54,6 +54,14 @@ run_production_checks(Path(temp.name),client,owner)
 run_standard_label_checks(client,owner)
 from label_confirmation_checks import run_label_confirmation_checks
 run_label_confirmation_checks(client,owner)
+from planning_rounds_checks import run_planning_rounds_checks
+run_planning_rounds_checks(client,owner)
+from wholesale_completion_checks import run_wholesale_completion_checks
+run_wholesale_completion_checks(client,owner)
+from order_completion_checks import run_order_completion_checks
+run_order_completion_checks(client,owner)
+from completed_orders_checks import run_completed_orders_checks
+run_completed_orders_checks(client,owner)
 from label_print_defaults_checks import run_label_print_defaults_checks
 run_label_print_defaults_checks(client,owner)
 from roast_pooling_checks import run_order_roast_edit_checks, run_roast_pooling_checks

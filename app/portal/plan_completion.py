@@ -19,7 +19,10 @@ def completion_checks(plan):
     issues=[];lines=list(IncomingOrderLine.objects.filter(group__plan=plan).select_related('group__coffee','product_coffee','product_label'))
     if not lines:issues.append('Add orders before closing a plan; use Delete for an empty draft.')
     progress={p.line_id:p for p in PackingProgress.objects.filter(line__in=lines)}
+    from .completed_orders import completed_line_ids
+    completed_ids=completed_line_ids(plan)
     for line in lines:
+        if line.pk in completed_ids:continue
         label=line.reference or f'Order row #{line.pk}';accounted=Decimal(0)
         try:
             for pack in line.packaging:
@@ -58,10 +61,14 @@ def completion_snapshot(plan):
     progress={p.line_id:p for p in PackingProgress.objects.filter(line__in=lines)}
     result={'date':plan.date,'orders':[{'id':line.pk,'reference':line.reference,'customer':line.customer,'coffee':line.ordered_coffee.name,
         'label':line.ordered_label.name if line.ordered_label else 'Standard label','roast':line.group.roast_level,'finished_oz':line.finished_oz,
-        'grind':line.get_grind_display(),'packaging':line.packaging,'packing':{key:getattr(progress[line.pk],key) for key,_ in applicable_steps(line)}} for line in lines],
+        'grind':line.get_grind_display(),'packaging':line.packaging,'packing':{key:getattr(progress.get(line.pk),key,None) for key,_ in applicable_steps(line)}} for line in lines],
         'batches':[{'id':b.pk,'coffee':b.coffee.name,'roaster':b.roaster.name,'roast':b.roast_level,'green_oz':b.green_oz,'roasted_oz':b.roasted_oz,'operator':b.operator.username,'measured_at':b.measured_at,'roasted_at':b.roasted_at,'cooled_at':b.cooled_at,'sealed_at':b.sealed_at,'merged_into':b.merged_into_id} for b in Batch.objects.filter(planned_group__plan=plan).select_related('coffee','roaster','operator').order_by('pk')],
         'shopify_orders':list(ImportOrder.objects.filter(imported_plan=plan,imported_at__isnull=False).values('pk','reference','external_id')),
         'stock':[{'stock_id':a.stock_id,'line_id':a.line_id,'amount_oz':a.amount_oz,'source_coffee':a.stock.coffee.name,'ordered_coffee':a.line.ordered_coffee.name} for a in RoastedStockAllocation.objects.filter(line__group__plan=plan,status='used').select_related('stock__coffee','line__product_coffee','line__group__coffee')]}
+    from .completed_orders import completed_order_ids
+    result['owner_confirmed_completed_orders']=sorted(completed_order_ids(plan))
+    from .completed_orders import completed_line_ids
+    result['owner_confirmed_completed_lines']=sorted(completed_line_ids(plan))
     result['finished_coverage']=plan_coverage(plan)
     return json.loads(json.dumps(result,default=str))
 

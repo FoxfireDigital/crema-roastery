@@ -44,7 +44,9 @@ def source_hold_reason(order):
     if order.source_changed:return 'Source items changed — review refreshed items'
     if order.cancelled:return 'Cancelled source order — review required'
     if not payment_allows_production(order):return 'Payment / refund status needs review'
-    if order.fulfillment_status=='unfulfilled':return ''
+    from .completed_orders import completed_order_ids
+    if order.imported_plan_id and order.pk in completed_order_ids(order.imported_plan):return ''
+    if order.fulfillment_status=='unfulfilled' or (order.fulfillment_status=='fulfilled' and order.imported_at and order.imported_plan_id):return ''
     if order.fulfillment_status=='fulfilled' and production_confirmed(order):return ''
     return 'Shipping marked fulfilled — confirm remaining production' if order.fulfillment_status=='fulfilled' else 'Delivery status / partial quantities need review'
 

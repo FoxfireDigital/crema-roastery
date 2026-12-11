@@ -191,7 +191,13 @@ def planner(request):
                 elif action=='remove_order':
                     line=get_object_or_404(IncomingOrderLine,pk=request.POST.get('line'),group__plan=plan,source='manual')
                     from .roasted_stock import used_for
-                    if line.group.planned_batches.filter(batch__isnull=False).exists() or used_for(line.group):raise ValidationError('This profile has started production or used stock. Keep its order history and record corrections separately.')
+                    from .completed_orders import completed_line_ids
+                    if line.pk in completed_line_ids(plan):raise ValidationError('This item is completed. Its demand stays with its production history.')
+                    if line.group.planned_batches.filter(batch__isnull=False).exists() or used_for(line.group):
+                        if line.wholesale_order_id:
+                            messages.info(request,'This coffee has recorded production. Select the finished wholesale items below to clear them from active work while retaining their history.')
+                            return redirect('/plans/'+str(plan.pk)+'/complete-wholesale/')
+                        raise ValidationError('This profile has started production or used stock. Keep its order history and record corrections separately.')
                     g=line.group;line.removed_at=timezone.now();line.save(update_fields=['removed_at'])
                 elif action=='restore_order':
                     line=get_object_or_404(IncomingOrderLine.all_objects,pk=request.POST.get('line'),group__plan=plan,source='manual',removed_at__isnull=False)
@@ -202,6 +208,12 @@ def planner(request):
                     if not row.group.orders.exists() or not row.roaster.active:raise ValidationError('Restore the order and choose an active roaster before restoring this draft.')
                     row.group.auto_batches=False;row.group.save(update_fields=['auto_batches'])
                     row.removed_at=None;row.save()
+                elif action=='remaining_round':
+                    if request.POST.get('confirmed')!='on':raise ValidationError('Confirm that the earlier production belongs to completed work.')
+                    from .planning_rounds import continue_remaining
+                    g=get_object_or_404(RoastGroup,pk=request.POST.get('group'),plan=plan)
+                    continue_remaining(plan,g,request.user)
+                    messages.success(request,'Remaining work separated. Existing unstarted drafts moved unchanged; review stock and size the new round before accepting.')
                 elif action=='profile_loss':
                     g=get_object_or_404(RoastGroup,pk=request.POST.get('group'),plan=plan)
                     loss=number(request.POST.get('profile_loss'))
@@ -311,6 +323,8 @@ def planner(request):
             status=400
         if plan:plan.refresh_from_db()
     from .production import yield_suggestion
+    from .completed_orders import completed_order_ids,completed_line_ids
+    completed_ids=completed_order_ids(plan);completed_lines=completed_line_ids(plan);show_completed=request.GET.get('show_completed')=='1'
     groups=[];total_target=Decimal(0);total_green=Decimal(0)
     if plan:
         from .finished_coverage import plan_coverage
@@ -322,10 +336,16 @@ def planner(request):
             data['suggestion']=None
             for row in data['rows']:
                 row.yield_suggestion=yield_suggestion(group,row.roaster,row.green_oz,row.display_loss) if not row.batch_id else None
-            data['references']=list(group.orders.values_list('reference',flat=True).distinct())
-            if data['target'] or data['rows']:groups.append(data)
-            total_target+=data['target'];total_green+=data['green_needed']
+            visible=group.orders.all() if show_completed else group.orders.exclude(pk__in=completed_lines)
+            data['references']=list(visible.values_list('reference',flat=True).distinct())
+            data['all_orders_completed']=bool(data['target']) and not group.orders.exclude(pk__in=completed_lines).exists()
+            data['mixed_completion']=group.orders.filter(pk__in=completed_lines).exists() and group.orders.exclude(pk__in=completed_lines).exists()
+            if (data['target'] or data['rows']) and (show_completed or not data['all_orders_completed']):groups.append(data)
+            total_target+=data['target']
+            if not data['all_orders_completed']:total_green+=data['green_needed']
     orders=list(IncomingOrderLine.objects.filter(group__plan=plan).select_related('group__coffee','group__label_variant','product_coffee','product_label','import_order__store')) if plan else []
+    if not show_completed:orders=[line for line in orders if line.pk not in completed_lines]
+    for line in orders:line.production_completed=line.pk in completed_lines
     if orders:
         from .plan_roast import blocked_groups, eligible, started_packing
         eligible_lines=[line for line in orders if eligible(line)]
@@ -338,6 +358,7 @@ def planner(request):
     context={'plan':plan,'plans':RoastPlan.objects.all()[:25],'form':form,'editing':editing,'groups':groups,'orders':orders,'roasters':Roaster.objects.filter(active=True),'total_target':total_target,'total_green':total_green,'missing_defaults':missing_defaults,'roast_levels':ROAST_LEVELS}
     for machine in context['roasters']:machine.yield_mid=(machine.capacity or Decimal(0))/2
     context['coverage']=finished if plan else None
+    context.update(completed_retail_count=len(completed_ids),completed_wholesale_count=IncomingOrderLine.objects.filter(pk__in=completed_lines,wholesale_order__isnull=False).count(),show_completed=show_completed)
     from .views import clock_context
     from .order_import import import_rows
     from .models import HistoricalRoast

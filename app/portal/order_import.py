@@ -287,6 +287,8 @@ def remove_import(pk,user=None):
         if plan.closed_at:raise ValidationError('This order belongs to a closed plan. Reopen the plan before changing its recorded demand.')
         if plan.historical:raise ValidationError('This order belongs to a reconstructed past plan. Review its recorded association instead of returning it to production.')
         order=ImportOrder.objects.select_for_update().get(pk=pk)
+        from .completed_orders import completed_order_ids
+        if order.pk in completed_order_ids(plan):raise ValidationError('This order is completed. Its recorded demand must stay with its production history.')
         lines=IncomingOrderLine.objects.filter(source__in=['shopify','store'],external_id__startswith=order.external_id+':')
         groups=list({line.group for line in lines.select_related('group')})
         from .roasted_stock import used_for
@@ -335,6 +337,8 @@ def order_import(request):
 
 
 def import_rows(dismissed=False):
+    from .completed_orders import completed_order_ids
+    completed_by_plan={}
     rows=[]
     coffee_names={str(pk):name for pk,name in Coffee.objects.values_list('pk','name')}
     for order in ImportOrder.objects.filter(dismissed_at__isnull=not dismissed).select_related('imported_plan','store')[:1000]:
@@ -368,7 +372,13 @@ def import_rows(dismissed=False):
         from .production_orders import source_hold_reason,production_confirmed
         rows[-1]['alert']=source_hold_reason(order) if not historical and order.imported_at else ''
         rows[-1]['production_confirmed']=production_confirmed(order) if order.imported_at else False
-        rows[-1]['production_review_url']=f'/imports/{order.pk}/production/' if order.imported_at and order.fulfillment_status=='fulfilled' and not historical and not closed else ''
+        if order.imported_plan_id not in completed_by_plan:
+            completed_by_plan[order.imported_plan_id]=completed_order_ids(order.imported_plan)
+        completed=order.pk in completed_by_plan[order.imported_plan_id]
+        rows[-1]['production_completed']=completed
+        if completed:rows[-1]['reason']='Completed — archived from active work'
+        rows[-1]['production_review_url']=''
+        rows[-1]['production_complete_url']=f'/imports/{order.pk}/complete/' if order.imported_at and not historical and not closed and not completed and not order.dismissed_at else ''
         if closed:
             from .subscription_planning import forecast_hold
             early=forecast_hold(order)

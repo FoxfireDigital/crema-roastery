@@ -34,9 +34,12 @@ def accept_plan(request,pk):
             imported=ImportOrder.objects.filter(imported_plan=plan,imported_at__isnull=False)
             from .production_orders import source_hold_reason
             if any(source_hold_reason(order) for order in imported):raise ValidationError('Review the changed or held source orders before accepting this plan.')
+            from .completed_orders import completed_line_ids
+            completed=completed_line_ids(plan)
             for group in groups:
+                pending=group.orders.exclude(pk__in=completed).exists()
                 data=summary(group,plan.estimated_loss_pct)
-                if data['expected']+Decimal('.05')<data['required_target']:raise ValidationError(f'{group.coffee}: reserve stock or size the drafts to cover '+('the customer’s ordered coffee before accepting.' if data['started_work'] else 'the coffee plus its spillage allowance before accepting.'))
+                if pending and data['expected']+Decimal('.05')<data['required_target']:raise ValidationError(f'{group.coffee}: reserve stock or size the drafts to cover '+('the customer’s ordered coffee before accepting.' if data['started_work'] else 'the coffee plus its spillage allowance before accepting.'))
                 if not group.coffee.flavor_base_eligible and group.orders.filter(product_coffee__kind='flavored').exists():raise ValidationError('This coffee cannot supply flavored orders. Review the flavor base before accepting this plan.')
                 for row in data['rows']:
                     if row.batch_id:continue

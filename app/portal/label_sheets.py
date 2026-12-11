@@ -357,6 +357,8 @@ def label_sheets(request):
     token=signing.dumps({'nonce':str(uuid.uuid4()),'user':request.user.pk,'plan':plan.pk if plan else None},salt='coffee-label-sheet')
     active_overrides={r['key'] for r in rows if r.get('standard_override')}
     labeled={str(pk) for pk in PackingProgress.objects.filter(line__group__plan=plan).filter(Q(labeled_at__isnull=False)|Q(bagged_at__isnull=False)|Q(sealed_at__isnull=False)).values_list('line_id',flat=True)} if plan else set()
+    from .completed_orders import completed_line_ids
+    labeled.update(str(pk) for pk in completed_line_ids(plan))
     initial={'revision':revision,'queue_token':token,'selected':[r['key'] for r in rows if not r['issue'] and r['key'].split('-',1)[0] not in labeled],
              'standard_labels':sorted(active_overrides)}
     form=SheetForm(request.POST if request.method=='POST' else None,rows=rows,initial=initial)

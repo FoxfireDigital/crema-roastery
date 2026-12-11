@@ -49,7 +49,7 @@ def run_production_order_checks(client,user):
         # A fulfilled, partially refunded order still needs an explicit production confirmation.
         fulfilled=copy.deepcopy(normalized);fulfilled['fulfillment_status']='fulfilled';fulfilled['lines'][0]['fulfilled']=True
         stage_orders([fulfilled]);order.refresh_from_db();plan.refresh_from_db()
-        assert not plan.accepted_at and source_hold_reason(order)
+        assert plan.accepted_at and not source_hold_reason(order)
         assert client.post(f'/imports/{order.pk}/production/',{'review_token':review_token(order,user),'confirmed':'on','reason':'Shipping refunded for local pickup; coffee still needed'}).status_code==302
         order.refresh_from_db();assert production_confirmed(order) and not source_hold_reason(order)
         changed=copy.deepcopy(node);changed['all_lines'][0].update(currentQuantity=1,unfulfilledQuantity=1)
@@ -75,8 +75,8 @@ def run_production_order_checks(client,user):
             stage_orders([{'external_id':order.external_id,'reference':order.reference,'customer':'','received_at':order.received_at,'financial_status':'paid','fulfillment_status':status,'cancelled':cancelled,'subscription':'unknown','instructions':'','lines':[latest],'source_signature':signature,'api_signature':('a' if quantity==1 else 'b')*64}])
             order.refresh_from_db();plan.refresh_from_db()
         refresh()
-        assert plan.accepted_at is None and order.fulfillment_status=='fulfilled'
-        assert IncomingOrderLine.objects.filter(import_order=order).count()==1 and source_hold_reason(order)
+        assert plan.accepted_at and order.fulfillment_status=='fulfilled'
+        assert IncomingOrderLine.objects.filter(import_order=order).count()==1 and not source_hold_reason(order)
         url=f'/imports/{order.pk}/production/'
         token=review_token(order,user)
         assert client.post(url,{'review_token':token,'reason':'Label bought before production'}).status_code==409

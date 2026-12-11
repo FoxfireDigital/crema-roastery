@@ -59,12 +59,15 @@ def packing_list(request):
     if plan and plan.removed_at and not archived:archived=True;plans=RoastPlan.all_objects.filter(removed_at__isnull=False)[:100]
     if plan and plan.closed_at:archived=True;plans=[plan]+list(archive_plans.exclude(pk=plan.pk)[:99])
     from .finished_coverage import plan_coverage
-    return render(request,'portal/packing.html',{**packing_context(plan,request.GET.get('group','order')),'coverage':plan_coverage(plan) if plan else None,'plans':plans,'archived':archived})
+    return render(request,'portal/packing.html',{**packing_context(plan,request.GET.get('group','order'),include_completed=archived or request.GET.get('show_completed')=='1'),'coverage':plan_coverage(plan) if plan else None,'plans':plans,'archived':archived})
 
 
-def packing_context(plan,group_by='order'):
+def packing_context(plan,group_by='order',include_completed=False):
     """One checklist model for Today and Bagging; no copied progress records."""
     lines=IncomingOrderLine.objects.filter(group__plan=plan).select_related('group__plan','group__coffee','group__label_variant','product_coffee','product_label') if plan else []
+    from .completed_orders import completed_order_ids,completed_line_ids
+    completed_ids=completed_order_ids(plan);completed_lines=completed_line_ids(plan)
+    if not include_completed and plan:lines=lines.exclude(pk__in=completed_lines)
     rows=[];totals={};needs_review=0
     progresses={p.line_id:p for p in PackingProgress.objects.filter(line__group__plan=plan)} if plan else {}
     for line in lines:
@@ -98,7 +101,7 @@ def packing_context(plan,group_by='order'):
         name=item['line'].ordered_coffee.name if group_by=='coffee' else (item['line'].customer+' · ' if item['line'].customer else '')+(item['line'].reference or 'Stock / unnumbered')
         if not sections or sections[-1]['name']!=name:sections.append({'name':name,'rows':[]})
         sections[-1]['rows'].append(item)
-    return {'plan':plan,'rows':rows,'sections':sections,'group_by':group_by,'labels':labels,'needs_review':needs_review,'completed':sum(bool(row['progress'] and row['progress'].sealed_at) for row in rows)}
+    return {'completed_wholesale_count':IncomingOrderLine.objects.filter(pk__in=completed_lines,wholesale_order__isnull=False).count(),'completed_retail_count':len(completed_ids),'show_completed':include_completed,'plan':plan,'rows':rows,'sections':sections,'group_by':group_by,'labels':labels,'needs_review':needs_review,'completed':sum(bool(row['progress'] and row['progress'].sealed_at) for row in rows)}
 
 
 
